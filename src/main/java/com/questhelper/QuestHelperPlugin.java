@@ -52,12 +52,15 @@ import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.RuneLite;
 import net.runelite.client.callback.ClientThread;
+import net.runelite.client.chat.ChatMessageBuilder;
 import net.runelite.client.chat.ChatMessageManager;
+import net.runelite.client.chat.QueuedMessage;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ClientShutdown;
 import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.events.PluginMessage;
 import net.runelite.client.events.RuneScapeProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.SkillIconManager;
@@ -618,6 +621,90 @@ public class QuestHelperPlugin extends Plugin
 				var questName = matcher.group("questName");
 				questMenuHandler.startUpQuest(questName);
 			}
+		}
+	}
+
+	/**
+	 * Lets other plugins start a helper, or show it in the sidebar without starting it.
+	 * <p>
+	 * Both messages use the namespace "questhelper" and take the helper's name as "quest". Starting a helper also
+	 * requires "source", the name of the plugin asking for it, which is shown to the player.
+	 * </p>
+	 * <pre>{@code
+	 * eventBus.post(new PluginMessage("questhelper", "start", Map.of("quest", "Dragon Slayer I", "source", "My Plugin")));
+	 * eventBus.post(new PluginMessage("questhelper", "open", Map.of("quest", "Dragon Slayer I")));
+	 * }</pre>
+	 *
+	 * @param event The message sent by the other plugin.
+	 */
+	@Subscribe
+	public void onPluginMessage(PluginMessage event)
+	{
+		if (!"questhelper".equals(event.getNamespace()) || !(event.getData().get("quest") instanceof String))
+		{
+			return;
+		}
+
+		String questName = (String) event.getData().get("quest");
+		if ("start".equals(event.getName()) && event.getData().get("source") instanceof String)
+		{
+			String source = (String) event.getData().get("source");
+			invokeOnceLoaded(() -> startQuestForPlugin(questName, source));
+		}
+		else if ("open".equals(event.getName()))
+		{
+			invokeOnceLoaded(() -> showQuestForPlugin(questName));
+		}
+	}
+
+	private void invokeOnceLoaded(Runnable action)
+	{
+		clientThread.invokeLater(() ->
+		{
+			if (client.getGameState() == GameState.LOADING)
+			{
+				// Returning false tries again later
+				return false;
+			}
+			action.run();
+			return true;
+		});
+	}
+
+	private void startQuestForPlugin(String questName, String source)
+	{
+		QuestHelper questHelper = questMenuHandler.findQuestHelper(questName);
+		if (questHelper == null || client.getGameState() != GameState.LOGGED_IN)
+		{
+			return;
+		}
+
+		questManager.startUpQuest(questHelper, true);
+		if (questManager.getSelectedQuest() == questHelper)
+		{
+			SwingUtilities.invokeLater(panel::emptyBar);
+			chatMessageManager.queue(QueuedMessage.builder()
+				.type(ChatMessageType.GAMEMESSAGE)
+				.runeLiteFormattedMessage(new ChatMessageBuilder()
+					.append("Quest Helper for " + questHelper.getQuest().getName() + " started, requested by " + source + ".")
+					.build())
+				.build());
+		}
+	}
+
+	private void showQuestForPlugin(String questName)
+	{
+		QuestHelper questHelper = questMenuHandler.findQuestHelper(questName);
+		if (questHelper == null)
+		{
+			return;
+		}
+
+		displayPanel();
+		if (client.getGameState() == GameState.LOGGED_IN)
+		{
+			QuestState questState = questHelper.getState(client);
+			SwingUtilities.invokeLater(() -> panel.showQuest(questHelper, questState, questName));
 		}
 	}
 

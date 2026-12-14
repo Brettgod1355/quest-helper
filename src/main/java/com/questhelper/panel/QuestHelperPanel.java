@@ -115,6 +115,9 @@ public class QuestHelperPanel extends PluginPanel
 
 	private final ArrayList<QuestSelectPanel> questSelectPanels = new ArrayList<>();
 
+	/** The row of a quest the player's filters hide, in the list until the search changes. */
+	private QuestSelectPanel hiddenQuestRow;
+
 	QuestHelperPlugin questHelperPlugin;
 
 	QuestManager questManager;
@@ -601,6 +604,8 @@ public class QuestHelperPanel extends PluginPanel
 	{
 		final String text = searchBar.getText();
 
+		removeHiddenQuestRow();
+
 		if (settingsPanelActive())
 		{
 			return;
@@ -907,6 +912,52 @@ public class QuestHelperPanel extends PluginPanel
 			showView(VIEW_SETTINGS);
 			searchQuestsPanel.setVisible(false);
 		}
+	}
+
+	/**
+	 * Shows a quest without starting it, by searching for it in the quest list.
+	 * If its helper is already running, that is shown instead.
+	 *
+	 * @param questHelper The quest to show.
+	 * @param questState  The player's progress in the quest.
+	 * @param searchText  The text to search for.
+	 */
+	public void showQuest(QuestHelper questHelper, QuestState questState, String searchText)
+	{
+		if (settingsPanelActive())
+		{
+			deactivateSettings();
+		}
+
+		if (questOverviewPanel.currentQuest == questHelper)
+		{
+			emptyBar();
+			return;
+		}
+
+		searchBar.setText(searchText);
+
+		// The player's filters may have left it out of the list
+		if (questSelectPanels.stream().noneMatch(listItem -> listItem.getQuestHelper() == questHelper))
+		{
+			hiddenQuestRow = new QuestSelectPanel(questHelperPlugin, this, questHelper, questState, true);
+			questSelectPanels.add(hiddenQuestRow);
+			questListMessage.setVisible(false);
+			showMatchingQuests(searchText);
+		}
+	}
+
+	private void removeHiddenQuestRow()
+	{
+		if (hiddenQuestRow == null)
+		{
+			return;
+		}
+
+		questSelectPanels.remove(hiddenQuestRow);
+		questListPanel.remove(hiddenQuestRow);
+		hiddenQuestRow = null;
+		questListMessage.setVisible(questSelectPanels.isEmpty());
 	}
 
 	public void emptyBar()

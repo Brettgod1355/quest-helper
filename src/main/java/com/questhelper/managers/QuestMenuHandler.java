@@ -26,6 +26,7 @@
 package com.questhelper.managers;
 
 import com.google.common.primitives.Ints;
+import com.questhelper.questhelpers.QuestDetails;
 import com.questhelper.questhelpers.QuestHelper;
 import com.questhelper.questinfo.QuestHelperQuest;
 import com.questhelper.tools.QuestWidgets;
@@ -33,8 +34,10 @@ import net.runelite.api.*;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.client.util.Text;
 
+import javax.annotation.Nullable;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import java.util.Arrays;
 import java.util.Random;
 
 /**
@@ -104,52 +107,64 @@ public class QuestMenuHandler
 	 */
 	public void startUpQuest(String questName)
 	{
-		if ("Shield of Arrav".equals(questName))
-		{
-			handleShieldOfArrav();
-		}
-		else if ("Recipe for Disaster".equals(questName))
-		{
-			handleRecipeForDisaster();
-		}
-		else
-		{
-			handleGenericQuest(questName);
-		}
-	}
-
-	/**
-	 * Handles the special case for starting up the "Shield of Arrav" quest.
-	 */
-	private void handleShieldOfArrav()
-	{
-		QuestHelperQuest questToStart = RANDOM.nextBoolean() ?
-			QuestHelperQuest.SHIELD_OF_ARRAV_PHOENIX_GANG :
-			QuestHelperQuest.SHIELD_OF_ARRAV_BLACK_ARM_GANG;
-
-		questManager.startUpQuest(QuestHelperQuest.getByName(questToStart.getName()), true);
-	}
-
-	/**
-	 * Handles the special case for starting up the "Recipe for Disaster" quest.
-	 */
-	private void handleRecipeForDisaster()
-	{
-		questManager.startUpQuest(QuestHelperQuest.getByName(QuestHelperQuest.RECIPE_FOR_DISASTER_START.getName()), true);
-	}
-
-	/**
-	 * Handles the general case for starting up a quest.
-	 *
-	 * @param questName The name of the quest to start.
-	 */
-	private void handleGenericQuest(String questName)
-	{
-		QuestHelper questHelper = QuestHelperQuest.getByName(questName);
+		QuestHelper questHelper = findQuestHelper(questName);
 		if (questHelper != null)
 		{
 			questManager.startUpQuest(questHelper, true);
 		}
+	}
+
+	/**
+	 * Finds the quest helper for the given quest name.
+	 * <p>
+	 * "Shield of Arrav" and "Recipe for Disaster" are split into several helpers. For those, this is the one
+	 * already running, or otherwise the one the player should do next.
+	 * </p>
+	 * <p>
+	 * Must be called from the client thread.
+	 * </p>
+	 *
+	 * @param questName The name of the quest to find.
+	 * @return The quest helper, or null if there is none with that name.
+	 */
+	public @Nullable QuestHelper findQuestHelper(String questName)
+	{
+		if ("Shield of Arrav".equals(questName))
+		{
+			// The gangs are equal until the player has joined one, after which the other counts as completed
+			return RANDOM.nextBoolean() ?
+				findUnfinishedPart(QuestHelperQuest.SHIELD_OF_ARRAV_PHOENIX_GANG, QuestHelperQuest.SHIELD_OF_ARRAV_BLACK_ARM_GANG) :
+				findUnfinishedPart(QuestHelperQuest.SHIELD_OF_ARRAV_BLACK_ARM_GANG, QuestHelperQuest.SHIELD_OF_ARRAV_PHOENIX_GANG);
+		}
+		if ("Recipe for Disaster".equals(questName))
+		{
+			return findUnfinishedPart(Arrays.stream(QuestHelperQuest.values())
+				.filter(quest -> quest.getId() == QuestHelperQuest.RECIPE_FOR_DISASTER_START.getId())
+				.toArray(QuestHelperQuest[]::new));
+		}
+		return QuestHelperQuest.getByName(questName);
+	}
+
+	/**
+	 * Picks which helper to use for a quest that is split into several.
+	 *
+	 * @param parts The parts of the quest, in the order they should be done.
+	 * @return The part already running, or the first unfinished one, or the last one if they're all finished.
+	 */
+	private QuestHelper findUnfinishedPart(QuestHelperQuest... parts)
+	{
+		QuestHelper selectedQuest = questManager.getSelectedQuest();
+		if (selectedQuest != null && Arrays.asList(parts).contains(selectedQuest.getQuest()))
+		{
+			return selectedQuest;
+		}
+
+		return Arrays.stream(parts)
+			.map(QuestHelperQuest::getQuestHelper)
+			// Quest progress can only be read while logged in
+			.filter(quest -> client.getGameState() != GameState.LOGGED_IN || QuestDetails.isNotCompleted(quest))
+			.findFirst()
+			.orElse(parts[parts.length - 1].getQuestHelper());
 	}
 
 	/**
